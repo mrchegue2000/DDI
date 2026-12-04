@@ -1,0 +1,86 @@
+version: "3.9"
+
+services:
+
+  # ── MySQL 8.0 ────────────────────────────────────────────────────────────────
+  mysql:
+    image: mysql:8.0
+    container_name: ddi_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root_secret_123
+      MYSQL_DATABASE: ddi_db
+      MYSQL_USER: ddi_user
+      MYSQL_PASSWORD: ddi_pass
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d   # optional: place .sql seed files here
+    networks:
+      - ddi_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uddi_user", "-pddi_pass"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI backend ────────────────────────────────────────────────────────
+  backend:
+    build: ./backend
+    container_name: ddi_backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/models:/app/models
+    environment:
+      - FUSEKI_URL=http://fuseki:3030
+      - PYTHONUNBUFFERED=1
+      # MySQL connection
+      - MYSQL_HOST=mysql
+      - MYSQL_PORT=3306
+      - MYSQL_USER=ddi_user
+      - MYSQL_PASSWORD=ddi_pass
+      - MYSQL_DATABASE=ddi_db
+    depends_on:
+      mysql:
+        condition: service_healthy
+      fuseki:
+        condition: service_started
+    networks:
+      - ddi_net
+
+  # ── React / Nginx frontend ─────────────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: ddi_frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - ddi_net
+
+  # ── Apache Jena Fuseki (SPARQL triplestore) ────────────────────────────────
+  fuseki:
+    image: stain/jena-fuseki:4.9.0
+    container_name: ddi_fuseki
+    ports:
+      - "3030:3030"
+    environment:
+      - ADMIN_PASSWORD=admin123
+      - JVM_ARGS=-Xmx2g
+    volumes:
+      - fuseki_data:/fuseki
+      - ./fuseki:/fuseki/configuration
+    networks:
+      - ddi_net
+
+volumes:
+  fuseki_data:
+  mysql_data:
+
+networks:
+  ddi_net:
+    driver: bridge
